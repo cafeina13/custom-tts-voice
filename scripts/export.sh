@@ -20,7 +20,12 @@
 #   TTS_LANG_3         -> 3-letter language code for SherpaTTS `lang` file
 #                        (tur)
 #   TTS_DISPLAY_NAME   -> display name in SherpaTTS `lang` file
-#                        (Merve)
+#                        (Merve). When A/B testing several checkpoints on the
+#                        phone, set this per export (e.g. "Merve k9k") —
+#                        SherpaTTS lists voices by this string, so identical
+#                        names make the comparison useless.
+#   TTS_RUN_TAG        -> label for the machine this checkpoint was trained on,
+#                        prefixed onto the deploy subdir  (short hostname)
 #
 # Output goes to $TTS_DEPLOY_ROOT/<tag>/, containing:
 #   <lang>-<name>-<kind>.onnx   (with metadata embedded)
@@ -44,7 +49,6 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-TTS_VENV="${TTS_VENV:-$HOME/TTS/piper1-gpl/.venv}"
 TTS_CHECKPOINT_DIR="${TTS_CHECKPOINT_DIR:-$HOME/TTS/checkpoints/tr_TR-dfki-medium}"
 TTS_DEPLOY_ROOT="${TTS_DEPLOY_ROOT:-$HOME/TTS/deploy}"
 TTS_LANG_TAG="${TTS_LANG_TAG:-tr_TR}"
@@ -53,18 +57,23 @@ TTS_VOICE_KIND="${TTS_VOICE_KIND:-medium}"
 TTS_LANG_3="${TTS_LANG_3:-tur}"
 TTS_DISPLAY_NAME="${TTS_DISPLAY_NAME:-Merve}"
 
-# Subdir = ckpt basename stripped of .ckpt. Keeps 15k and snapshot separate.
-TAG="$(basename "$CKPT" .ckpt)"
+# Activates the venv when there is one and exports SITE_PACKAGES + TTS_RUN_TAG.
+# shellcheck disable=SC1090,SC1091
+source "$SCRIPT_DIR/_env.sh"
+
+# Subdir = <run tag>-<ckpt basename>. Keeps 15k and snapshot separate, and
+# keeps checkpoints from different machines separate too: train_runner.py
+# names every snapshot step_<N>.ckpt, so a step_9000 from a laptop and one
+# from Kaggle would otherwise export into the same dir and silently clobber
+# each other — while sounding different, because they came from different
+# data cuts.
+TAG="${TTS_RUN_TAG:+${TTS_RUN_TAG}-}$(basename "$CKPT" .ckpt)"
 OUT_DIR="$TTS_DEPLOY_ROOT/$TAG"
 ONNX_BASE="${TTS_LANG_TAG}-${TTS_VOICE_NAME}-${TTS_VOICE_KIND}"
 
 # PyTorch CUDA 13 libs first (same fix as train.sh).
-SITE_PACKAGES="$(find "$TTS_VENV/lib" -maxdepth 2 -name 'site-packages' -type d | head -1)"
 export LD_LIBRARY_PATH="\
 $SITE_PACKAGES/nvidia/cu13/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-# shellcheck disable=SC1090,SC1091
-source "$TTS_VENV/bin/activate"
 
 mkdir -p "$OUT_DIR"
 

@@ -2,7 +2,6 @@ import json
 import os
 import re
 from pathlib import Path
-from faster_whisper import WhisperModel
 import soundfile as sf
 import librosa
 
@@ -21,6 +20,11 @@ import librosa
 #                             slightly tighter word-onset cuts.
 #   TTS_SEGMENT_PAD_TAIL_S -> override tail padding only (after segment end).
 #                             Falls back to TTS_SEGMENT_PADDING_S.
+#   TTS_WHISPER_MODEL         -> faster-whisper model name    (large-v3)
+#   TTS_WHISPER_DEVICE        -> cuda | cpu                   (cuda)
+#   TTS_WHISPER_COMPUTE_TYPE  -> float16 | int8 | float32     (float16)
+#                             Use device=cpu compute_type=int8 on a machine
+#                             with no GPU; float16 is CUDA-only.
 #
 # Symmetric 0.2 padding was introduced in experiment 2 to fix experiment 1's
 # swallowed word starts. Experiment 3 splits it asymmetrically (typ.
@@ -32,6 +36,9 @@ LANGUAGE = os.environ.get('TTS_LANGUAGE', 'tr')
 SEGMENT_PADDING_S = float(os.environ.get('TTS_SEGMENT_PADDING_S', '0.2'))
 SEGMENT_PAD_LEAD_S = float(os.environ.get('TTS_SEGMENT_PAD_LEAD_S', str(SEGMENT_PADDING_S)))
 SEGMENT_PAD_TAIL_S = float(os.environ.get('TTS_SEGMENT_PAD_TAIL_S', str(SEGMENT_PADDING_S)))
+WHISPER_MODEL = os.environ.get('TTS_WHISPER_MODEL', 'large-v3')
+WHISPER_DEVICE = os.environ.get('TTS_WHISPER_DEVICE', 'cuda')
+WHISPER_COMPUTE_TYPE = os.environ.get('TTS_WHISPER_COMPUTE_TYPE', 'float16')
 
 BASE = DATA_ROOT / DATASET
 RAW = BASE / 'raw'
@@ -90,8 +97,29 @@ if DROP_SET:
 else:
     print('Foreign-word filter inactive (no drop-token files found)', flush=True)
 
-print('Loading whisper-large-v3 on CUDA...', flush=True)
-model = WhisperModel('large-v3', device='cuda', compute_type='float16')
+_model = None
+
+
+def get_model():
+    """Load Whisper on first actual use.
+
+    Every transcript is cached under transcripts/ as JSON, so a rebuild that
+    only re-cuts segments (e.g. changing the lead/tail padding) needs no
+    transcription at all. Loading the model eagerly cost a ~3 GB download
+    plus a CUDA load on every such run — barely noticeable on a laptop with
+    a warm HF cache, but paid in full on every fresh Kaggle/Colab container.
+    Deferring it also means a cached rebuild doesn't need faster_whisper
+    installed, which skips the CUDA 12 / CUDA 13 lib juggling entirely.
+    """
+    global _model
+    if _model is None:
+        from faster_whisper import WhisperModel
+
+        print(f'Loading whisper-{WHISPER_MODEL} on {WHISPER_DEVICE}...', flush=True)
+        _model = WhisperModel(
+            WHISPER_MODEL, device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE_TYPE
+        )
+    return _model
 
 entries = []
 total_dropped_foreign = 0
@@ -104,7 +132,7 @@ for wav_path in sorted(RAW.glob('*.wav')):
         data = json.loads(trans_json.read_text(encoding='utf-8'))
     else:
         print(f'[{vid}] transcribing...', flush=True)
-        segments, info = model.transcribe(
+        segments, info = get_model().transcribe(
             str(wav_path),
             language=LANGUAGE,
             vad_filter=True,

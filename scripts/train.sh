@@ -18,8 +18,11 @@
 #                                                 (tr_TR-${TTS_DATASET}-medium)
 #   TTS_CHECKPOINT_DIR  -> dir with base.ckpt + config.json to fine-tune from
 #                                                 (~/TTS/checkpoints/tr_TR-dfki-medium)
+#   TTS_RUN_TAG         -> label for this machine/run, folded into the output
+#                          path so laptop and Kaggle runs can't collide
+#                                                 (short hostname)
 #   TTS_OUTPUT_DIR      -> where Lightning writes logs + checkpoints
-#                                                 (~/TTS/output/$TTS_VOICE_NAME)
+#                                     (~/TTS/output/$TTS_VOICE_NAME/$TTS_RUN_TAG)
 #   TTS_BATCH_SIZE      -> training batch size    (12 — safe for 8 GB VRAM
 #                                                  with mixed precision)
 #   TTS_MAX_STEPS       -> stop after N optimizer steps      (10000)
@@ -29,13 +32,11 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-TTS_VENV="${TTS_VENV:-$HOME/TTS/piper1-gpl/.venv}"
 TTS_DATA_ROOT="${TTS_DATA_ROOT:-$HOME/TTS/data}"
 TTS_DATASET="${TTS_DATASET:-merve}"
 TTS_LANGUAGE="${TTS_LANGUAGE:-tr}"
 TTS_VOICE_NAME="${TTS_VOICE_NAME:-tr_TR-${TTS_DATASET}-medium}"
 TTS_CHECKPOINT_DIR="${TTS_CHECKPOINT_DIR:-$HOME/TTS/checkpoints/tr_TR-dfki-medium}"
-TTS_OUTPUT_DIR="${TTS_OUTPUT_DIR:-$HOME/TTS/output/$TTS_VOICE_NAME}"
 TTS_BATCH_SIZE="${TTS_BATCH_SIZE:-12}"
 TTS_MAX_STEPS="${TTS_MAX_STEPS:-10000}"
 TTS_NUM_WORKERS="${TTS_NUM_WORKERS:-4}"
@@ -55,7 +56,18 @@ if [[ ! -f "$TTS_CHECKPOINT_DIR/base.ckpt" ]] || [[ ! -f "$TTS_CHECKPOINT_DIR/co
   exit 1
 fi
 
-# Pick up CUDA libs from inside the venv site-packages.
+# Activates the venv when there is one and exports SITE_PACKAGES + TTS_RUN_TAG.
+# shellcheck disable=SC1090,SC1091
+source "$SCRIPT_DIR/_env.sh"
+
+# Output dir is namespaced by run tag. Artifacts are not synced between
+# machines, and Lightning numbers lightning_logs/version_N/ by scanning what
+# already exists on disk — so a fresh Kaggle container starts at version_0
+# while a laptop with prior runs continues at version_2. Without the tag,
+# unrelated runs share a path and the same-named checkpoints overwrite.
+TTS_OUTPUT_DIR="${TTS_OUTPUT_DIR:-$HOME/TTS/output/$TTS_VOICE_NAME/$TTS_RUN_TAG}"
+
+# Pick up CUDA libs from the resolved site-packages.
 #
 # PyTorch installed via pip ships CUDA 13 runtime libs under nvidia/cu13/lib.
 # When run_pipeline.sh ran earlier it put nvidia/cuda_nvrtc/lib (a *CUDA 12*
@@ -63,19 +75,11 @@ fi
 # directory does not contain libnvrtc-builtins.so.13.0, so a stale
 # LD_LIBRARY_PATH ordering can shadow PyTorch's cu13 lookup and crash JIT
 # kernel compilation. Put cu13 first; keep cu12 dirs after for completeness.
-SITE_PACKAGES="$(find "$TTS_VENV/lib" -maxdepth 2 -name 'site-packages' -type d | head -1)"
-if [[ -z "$SITE_PACKAGES" ]]; then
-  echo "ERROR: could not find site-packages under $TTS_VENV/lib" >&2
-  exit 1
-fi
 export LD_LIBRARY_PATH="\
 $SITE_PACKAGES/nvidia/cu13/lib:\
 $SITE_PACKAGES/nvidia/cublas/lib:\
 $SITE_PACKAGES/nvidia/cudnn/lib:\
 $SITE_PACKAGES/nvidia/cuda_nvrtc/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-# shellcheck disable=SC1090,SC1091
-source "$TTS_VENV/bin/activate"
 
 mkdir -p "$TTS_OUTPUT_DIR" "$DATASET_DIR/cache"
 LOG="$TTS_OUTPUT_DIR/train.log"
@@ -94,6 +98,7 @@ CKPT_PATH="${TTS_CKPT_PATH:-$TTS_CHECKPOINT_DIR/base.ckpt}"
   echo "Piper fine-tune launch"
   date
   echo "VOICE_NAME    : $TTS_VOICE_NAME"
+  echo "RUN_TAG       : $TTS_RUN_TAG"
   echo "DATASET_DIR   : $DATASET_DIR"
   echo "CKPT_PATH     : $CKPT_PATH"
   echo "OUTPUT_DIR    : $TTS_OUTPUT_DIR"

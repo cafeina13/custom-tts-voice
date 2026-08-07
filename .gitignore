@@ -1,6 +1,7 @@
 # Claude Code
+# CLAUDE.md is intentionally TRACKED — it is the shared project memory read by
+# every environment (laptop, Kaggle, web). Machine-local settings stay ignored.
 .claude/
-CLAUDE.md
 
 # Training data and model artifacts — large, often copyright-restricted
 data/

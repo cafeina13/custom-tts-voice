@@ -106,7 +106,8 @@ Scripts are parameterized via environment variables — defaults match the layou
 | `TTS_LANGUAGE`            | `tr`                                 | Whisper / espeak language code                |
 | `TTS_VOICE_NAME`          | `tr_TR-${TTS_DATASET}-medium`        | Name used in checkpoint / export filenames    |
 | `TTS_CHECKPOINT_DIR`      | `~/TTS/checkpoints/tr_TR-dfki-medium`| Dir with `base.ckpt` + `config.json`          |
-| `TTS_OUTPUT_DIR`          | `~/TTS/output/$TTS_VOICE_NAME`       | Where Lightning writes logs + checkpoints     |
+| `TTS_RUN_TAG`             | short hostname                       | Label for the machine/run. Namespaces `TTS_OUTPUT_DIR` and prefixes the `export.sh` deploy subdir so runs from different environments can't collide |
+| `TTS_OUTPUT_DIR`          | `~/TTS/output/$TTS_VOICE_NAME/$TTS_RUN_TAG` | Where Lightning writes logs + checkpoints |
 | `TTS_MAX_STEPS`           | `10000`                              | Stop after N optimizer steps (global total)   |
 | `TTS_BATCH_SIZE`          | `12`                                 | Safe for ~8 GB VRAM with fp16                 |
 | `TTS_NUM_WORKERS`         | `4`                                  | Dataloader workers                            |
@@ -117,6 +118,31 @@ Scripts are parameterized via environment variables — defaults match the layou
 | `TTS_SEGMENT_PADDING_S`   | `0.2`                                | Default padding around Whisper VAD segments — used as fallback for both lead-in and tail (seconds) |
 | `TTS_SEGMENT_PAD_LEAD_S`  | `$TTS_SEGMENT_PADDING_S`             | Override lead-in padding only. Lower (e.g. `0.05`) reduces "mumble before first word" inference artifact |
 | `TTS_SEGMENT_PAD_TAIL_S`  | `$TTS_SEGMENT_PADDING_S`             | Override tail padding only. Keep around `0.2` to avoid clipping word ends |
+| `TTS_WHISPER_MODEL`       | `large-v3`                           | faster-whisper model name                     |
+| `TTS_WHISPER_DEVICE`      | `cuda`                               | `cuda` or `cpu`                               |
+| `TTS_WHISPER_COMPUTE_TYPE`| `float16`                            | `float16` is CUDA-only; use `int8` on CPU     |
+
+## Running on a hosted GPU instead of a local one
+
+`notebooks/kaggle_train.ipynb` runs the whole pipeline on a Kaggle T4, so a
+local GPU isn't required. *Save & Run All (Commit)* executes it detached from
+the browser, which is what makes it usable from a phone.
+
+The scripts adapt automatically: `scripts/_env.sh` activates `$TTS_VENV` when
+it exists and otherwise falls back to the system `python3`, since managed
+notebook runtimes ship their own CUDA-enabled PyTorch and a venv would hide it.
+
+Two things to know before splitting work across machines:
+
+- **Nothing under `~/TTS` is shared.** No audio, checkpoints, or `.onnx` files
+  are in git, by design. Each environment has its own copy. Set `TTS_RUN_TAG`
+  per environment so artifacts stay distinguishable — every snapshot is named
+  `step_<N>.ckpt`, so without a tag a `step_9000` from two machines exports to
+  the same deploy dir and one silently overwrites the other.
+- **`auto_drop_tokens.txt` and `review_tokens.txt` are not in git** and hold a
+  human review pass. Carry them by hand to any new environment. Missing, the
+  foreign-word filter goes inactive without erroring — watch for
+  `Foreign-word filter active: N drop tokens` in the pipeline output.
 
 ## Setup (one-time, inside WSL2 Ubuntu or plain Linux)
 
